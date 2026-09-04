@@ -1,11 +1,9 @@
 import numpy as np
 
 # --- ロボットモデルパラメータ ---
-# リンク長 (mm)
-L1 = 94.5   # L軸 - U軸間距離
-L2 = 100.0  # U軸 - 手先先端距離
+L1 = 94.5   # L軸 - U軸間距離 (mm)
+L2 = 100.0  # U軸 - 手先先端距離 (mm)
 
-# パルス・ラジアン変換 (XM540: 4096 discrete steps = 2π rad)
 CENTER_TICK = 2048
 RAD2TICK = 2048.0 / np.pi
 TICK2RAD = np.pi / 2048.0
@@ -17,6 +15,10 @@ def tick_to_rad(tick):
 def rad_to_tick(rad):
     """ラジアンをパルス値に変換"""
     return np.int32(CENTER_TICK + np.array(rad) * RAD2TICK)
+
+def rad_to_deg(rad):
+    """ラジアンを度数(deg)に変換"""
+    return np.degrees(rad)
 
 def forward_kinematics(q):
     """順運動学 (FK): 関節角度 q [rad] から手先位置 [x, y, z] mm を計算"""

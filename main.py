@@ -1,72 +1,43 @@
-import time
-import threading
 import sys
+import select
+import tty
+import termios
+import time
 import numpy as np
 from dynamixel_sdk import *
 
-# 運動学計算モジュールの読み込み
 import robot_kinematics as kin
 
 # --- 実機通信設定 ---
-DEVICENAME            = '/dev/ttyUSB0'  # U2D2のデバイスパス
-BAUDRATE              = 1000000         # 1 Mbps
+DEVICENAME            = '/dev/ttyUSB0'
+BAUDRATE              = 1000000
 PROTOCOL_VERSION      = 2.0
 
-DXL_IDS               = [1, 2, 3]       # ID1: S軸, ID2: L軸, ID3: U軸
+DXL_IDS               = [1, 2, 3]
 ADDR_TORQUE_ENABLE    = 64
 ADDR_GOAL_POSITION    = 116
 ADDR_PRESENT_POSITION = 132
 
-STEP_SIZE = 5.0  # 1回のキー入力で移動する距離 (mm)
+STEP_SIZE = 0.5  # 長押し移動用に調整 (1入力あたり 0.5 mm)
 
-# グローバル変数
-x_target = np.array([0.0, 0.0, 0.0])
-running = True
+# ターミナルの非同期入力管理クラス
+class KeyInput:
+    def __enter__(self):
+        self.fd = sys.stdin.fileno()
+        self.old_settings = termios.tcgetattr(self.fd)
+        tty.setcbreak(self.fd)  # エンターなしでキー入力を即時取得
+        return self
 
-def keyboard_listener():
-    """キーボード入力を非同期で受け付けるスレッド関数"""
-    global x_target, running
-    print("\n--- 操作方法 ---")
-    print(" x+ / x- : X軸方向に移動 (+/- 5mm)")
-    print(" y+ / y- : Y軸方向に移動 (+/- 5mm)")
-    print(" z+ / z- : Z軸方向に移動 (+/- 5mm)")
-    print(" q       : プログラム終了")
-    print("----------------\n")
+    def __exit__(self, type, value, traceback):
+        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old_settings)
 
-    while running:
-        try:
-            cmd = input("コマンド入力 > ").strip().lower()
-            if not running:
-                break
-                
-            if cmd == 'x+':
-                x_target[0] += STEP_SIZE
-            elif cmd == 'x-':
-                x_target[0] -= STEP_SIZE
-            elif cmd == 'y+':
-                x_target[1] += STEP_SIZE
-            elif cmd == 'y-':
-                x_target[1] -= STEP_SIZE
-            elif cmd == 'z+':
-                x_target[2] += STEP_SIZE
-            elif cmd == 'z-':
-                x_target[2] -= STEP_SIZE
-            elif cmd == 'q':
-                print("終了コマンドを受信しました。")
-                running = False
-                break
-            else:
-                print("無効なコマンドです。(例: x+, x-, y+, y-, z+, z-, q)")
-                continue
-
-            print(f"-> 新しい目標位置 [X, Y, Z]: [{x_target[0]:.1f}, {x_target[1]:.1f}, {x_target[2]:.1f}] mm")
-
-        except EOFError:
-            break
+    def get_key(self):
+        """入力があれば1文字返し、無ければNoneを返す"""
+        if select.select([sys.stdin], [], [], 0)[0]:
+            return sys.stdin.read(1)
+        return None
 
 def main():
-    global x_target, running
-
     portHandler = PortHandler(DEVICENAME)
     packetHandler = PacketHandler(PROTOCOL_VERSION)
 
@@ -78,7 +49,7 @@ def main():
     for dxl_id in DXL_IDS:
         packetHandler.write1ByteTxRx(portHandler, dxl_id, ADDR_TORQUE_ENABLE, 1)
 
-    # 1. 現在位置の取得と初期目標手先位置の計算 (FK)
+    # 初期位置取得とFK計算
     q_init = []
     for dxl_id in DXL_IDS:
         pos, _, _ = packetHandler.read4ByteTxRx(portHandler, dxl_id, ADDR_PRESENT_POSITION)
@@ -86,66 +57,92 @@ def main():
     
     q_init_rad = kin.tick_to_rad(q_init)
     x_target = kin.forward_kinematics(q_init_rad)
-    print(f"\n初期手先位置を設定しました [X, Y, Z]: [{x_target[0]:.1f}, {x_target[1]:.1f}, {x_target[2]:.1f}] mm")
-
-    # 2. キーボード入力スレッド開始
-    input_thread = threading.Thread(target=keyboard_listener, daemon=True)
-    input_thread.start()
 
     # 制御用パラメータ
-    Kp = 3.0       # Pゲイン
-    dt = 0.02      # 制御周期 (50 Hz)
-    MAX_VEL = 50.0 # 最高手先速度制限 (mm/s)
+    Kp = 4.0       # Pゲイン
+    dt = 0.02      # 制御周期 50 Hz
+    MAX_VEL = 80.0 # 最高手先速度制限 (mm/s)
+    running = True
 
-    print("分解速度法による制御を開始します...")
+    print("\033[2J")  # 画面クリア
 
     try:
-        while running:
-            start_time = time.time()
+        with KeyInput() as key_in:
+            while running:
+                start_time = time.time()
 
-            # A. 現在角度の取得
-            q_curr = []
-            for dxl_id in DXL_IDS:
-                pos, _, _ = packetHandler.read4ByteTxRx(portHandler, dxl_id, ADDR_PRESENT_POSITION)
-                q_curr.append(pos)
-            q_curr_rad = kin.tick_to_rad(q_curr)
+                # --- 1. キーボード入力のチェック (ノンブロッキング) ---
+                key = key_in.get_key()
+                if key:
+                    if key == 'x':
+                        x_target[0] += STEP_SIZE
+                    elif key == 'X':
+                        x_target[0] -= STEP_SIZE
+                    elif key == 'y':
+                        x_target[1] += STEP_SIZE
+                    elif key == 'Y':
+                        x_target[1] -= STEP_SIZE
+                    elif key == 'z':
+                        x_target[2] += STEP_SIZE
+                    elif key == 'Z':
+                        x_target[2] -= STEP_SIZE
+                    elif key == 'q':
+                        running = False
+                        break
 
-            # B. 現在の手先位置計算 (FK)
-            x_curr = kin.forward_kinematics(q_curr_rad)
+                # --- 2. 現在状態の取得 ---
+                q_curr = []
+                for dxl_id in DXL_IDS:
+                    pos, _, _ = packetHandler.read4ByteTxRx(portHandler, dxl_id, ADDR_PRESENT_POSITION)
+                    q_curr.append(pos)
+                q_curr_rad = kin.tick_to_rad(q_curr)
+                x_curr = kin.forward_kinematics(q_curr_rad)
+                q_deg = kin.rad_to_deg(q_curr_rad)
 
-            # C. 手先位置誤差と目標速度の計算
-            error = x_target - x_curr
-            v_ref = Kp * error
+                # --- 3. 画面のリアルタイム上書き更新 (ANSI Escape Code) ---
+                sys.stdout.write("\033[H")  # カーソルを画面左上に移動
+                sys.stdout.write("========= 3-DOF Robot Arm Controller =========\n")
+                sys.stdout.write(" [操作方法] (キーを押している間、連続移動します)\n")
+                sys.stdout.write("  x / X (Shift+x) : X軸 移動 (+/-)\n")
+                sys.stdout.write("  y / Y (Shift+y) : Y軸 移動 (+/-)\n")
+                sys.stdout.write("  z / Z (Shift+z) : Z軸 移動 (+/-)\n")
+                sys.stdout.write("  q               : 終了\n")
+                sys.stdout.write("-----------------------------------------------\n")
+                sys.stdout.write(f" 目標位置 [X, Y, Z] : [{x_target[0]:6.1f}, {x_target[1]:6.1f}, {x_target[2]:6.1f}] mm\n")
+                sys.stdout.write(f" 現在位置 [X, Y, Z] : [{x_curr[0]:6.1f}, {x_curr[1]:6.1f}, {x_curr[2]:6.1f}] mm\n")
+                sys.stdout.write(f" 関節角度 [S, L, U] : [{q_deg[0]:6.1f}°, {q_deg[1]:6.1f}°, {q_deg[2]:6.1f}°]\n")
+                sys.stdout.write("===============================================\n")
+                sys.stdout.flush()
 
-            # 速度制限
-            v_norm = np.linalg.norm(v_ref)
-            if v_norm > MAX_VEL:
-                v_ref = (v_ref / v_norm) * MAX_VEL
+                # --- 4. 分解速度法による位置制御 ---
+                error = x_target - x_curr
+                v_ref = Kp * error
 
-            # D. 分解速度法: q_dot = J^-1 * v
-            J = kin.get_jacobian(q_curr_rad)
-            J_inv = np.linalg.pinv(J)
-            q_dot = J_inv @ v_ref
+                v_norm = np.linalg.norm(v_ref)
+                if v_norm > MAX_VEL:
+                    v_ref = (v_ref / v_norm) * MAX_VEL
 
-            # E. 次ステップの関節角度更新とDynamixelへ送信
-            q_next_rad = q_curr_rad + q_dot * dt
-            q_next_tick = kin.rad_to_tick(q_next_rad)
+                J = kin.get_jacobian(q_curr_rad)
+                J_inv = np.linalg.pinv(J)
+                q_dot = J_inv @ v_ref
 
-            for dxl_id, target_tick in zip(DXL_IDS, q_next_tick):
-                clamped_tick = int(np.clip(target_tick, 0, 4095))
-                packetHandler.write4ByteTxRx(portHandler, dxl_id, ADDR_GOAL_POSITION, clamped_tick)
+                q_next_rad = q_curr_rad + q_dot * dt
+                q_next_tick = kin.rad_to_tick(q_next_rad)
 
-            # F. 周期調整 (50Hz)
-            elapsed = time.time() - start_time
-            if elapsed < dt:
-                time.sleep(dt - elapsed)
+                for dxl_id, target_tick in zip(DXL_IDS, q_next_tick):
+                    clamped_tick = int(np.clip(target_tick, 0, 4095))
+                    packetHandler.write4ByteTxRx(portHandler, dxl_id, ADDR_GOAL_POSITION, clamped_tick)
+
+                # 50Hz 周期保持
+                elapsed = time.time() - start_time
+                if elapsed < dt:
+                    time.sleep(dt - elapsed)
 
     except KeyboardInterrupt:
-        print("\nキーボード中断を検知しました")
+        pass
 
     finally:
-        running = False
-        print("\nトルクをオフにして安全に終了します...")
+        print("\n\nトルクをオフにして安全に終了します...")
         for dxl_id in DXL_IDS:
             packetHandler.write1ByteTxRx(portHandler, dxl_id, ADDR_TORQUE_ENABLE, 0)
         portHandler.closePort()

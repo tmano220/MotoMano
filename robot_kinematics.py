@@ -1,7 +1,7 @@
 import numpy as np
 
 # --- ロボットモデルパラメータ ---
-L0 = 0.0   # S軸 - L軸間の高さ (mm)
+L0 = 50.0   # S軸 - L軸間の高さ (mm)
 L1 = 94.5   # L軸 - U軸間距離 (mm)
 L2 = 100.0  # U軸 - 手先先端距離 (mm)
 
@@ -22,16 +22,9 @@ def rad_to_tick(rad):
     return np.int32(CENTER_TICK + (np.array(rad) * DIRECTION) * RAD2TICK)
 
 def rad_to_vel_tick(q_dot):
-    """角速度 [rad/s] を Dynamixel Goal Velocity パルス値に変換 (最小速度補正付き)"""
+    """角速度 [rad/s] を Dynamixel Goal Velocity パルス値に変換"""
     vel_ticks = q_dot * DIRECTION * RAD2VEL
-    rounded_ticks = np.round(vel_ticks).astype(int)
-    
-    # 計算値が0以外のとき、モータの不感帯を避けるため最低±2パルスを確保
-    for i in range(len(rounded_ticks)):
-        if q_dot[i] != 0 and rounded_ticks[i] == 0:
-            rounded_ticks[i] = 2 if q_dot[i] > 0 else -2
-            
-    return rounded_ticks
+    return np.int32(vel_ticks)
 
 def rad_to_deg(rad):
     return np.degrees(rad)

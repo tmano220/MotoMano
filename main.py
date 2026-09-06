@@ -18,7 +18,7 @@ ADDR_TORQUE_ENABLE    = 64
 ADDR_GOAL_POSITION    = 116
 ADDR_PRESENT_POSITION = 132
 
-STEP_SIZE = 0.5  # 長押し移動用に調整 (1入力あたり 0.5 mm)
+STEP_SIZE = 1.0  # 長押し移動用に調整 (1入力あたり 1.0 mm)
 
 # ターミナルの非同期入力管理クラス
 class KeyInput:

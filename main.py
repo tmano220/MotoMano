@@ -20,7 +20,7 @@ ADDR_GOAL_VELOCITY    = 104
 ADDR_PRESENT_POSITION = 132
 
 VELOCITY_CONTROL_MODE = 1
-STEP_SIZE = 0.5  # 1キー入力あたりの移動距離 (mm)
+STEP_SIZE = 2  # 1キー入力あたりの移動距離 (mm)
 
 class KeyInput:
     def __enter__(self):
@@ -78,15 +78,15 @@ def main():
                 if key:
                     if key == 'x':
                         x_target[0] += STEP_SIZE
-                    elif key == 'X':
+                    elif key == 'c':
                         x_target[0] -= STEP_SIZE
                     elif key == 'y':
                         x_target[1] += STEP_SIZE
-                    elif key == 'Y':
+                    elif key == 'h':
                         x_target[1] -= STEP_SIZE
                     elif key == 'z':
                         x_target[2] += STEP_SIZE
-                    elif key == 'Z':
+                    elif key == 'a':
                         x_target[2] -= STEP_SIZE
                     elif key == 'q':
                         running = False

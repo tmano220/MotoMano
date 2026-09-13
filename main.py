@@ -124,6 +124,13 @@ def main():
                 J_inv = np.linalg.pinv(J)
                 q_dot = J_inv @ v_ref
 
+                # 角度制限処理: 制限に達している状態でさらに外側へ向かう速度を0にする
+                for i in range(len(q_dot)):
+                    if q_curr_rad[i] <= kin.Q_MIN[i] and q_dot[i] < 0:
+                        q_dot[i] = 0.0
+                    elif q_curr_rad[i] >= kin.Q_MAX[i] and q_dot[i] > 0:
+                        q_dot[i] = 0.0
+
                 # 5. 角速度指令を Dynamixel へ送信
                 q_dot_ticks = kin.rad_to_vel_tick(q_dot)
 

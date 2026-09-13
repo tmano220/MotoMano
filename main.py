@@ -104,7 +104,7 @@ def main():
                 # 3. 画面描画
                 sys.stdout.write("\033[H")
                 sys.stdout.write("=== 3-DOF Robot Arm Velocity Controller ===\n")
-                sys.stdout.write(" [操作方法] x/X: X軸 | y/Y: Y軸 | z/Z: Z軸 | q: 終了\n")
+                sys.stdout.write(" [操作方法] x/c: X軸 | y/h: Y軸 | z/a: Z軸 | q: 終了\n")
                 sys.stdout.write("-----------------------------------------------\n")
                 sys.stdout.write(f" 目標位置 [X, Y, Z] : [{x_target[0]:6.1f}, {x_target[1]:6.1f}, {x_target[2]:6.1f}] mm\n")
                 sys.stdout.write(f" 現在位置 [X, Y, Z] : [{x_curr[0]:6.1f}, {x_curr[1]:6.1f}, {x_curr[2]:6.1f}] mm\n")

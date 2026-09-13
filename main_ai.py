@@ -9,11 +9,10 @@ import time
 from dynamixel_sdk import *
 import numpy as np
 
-# 作成したモジュールと既存の逆運動学モジュール
 from llm_generator import generate_trajectory_function
 import robot_kinematics as kin
 
-# --- 実機通信設定 (main.py と同じ) ---
+# --- 実機通信設定 ---
 DEVICENAME = "/dev/ttyUSB0"
 BAUDRATE = 1000000
 PROTOCOL_VERSION = 2.0
@@ -24,31 +23,36 @@ ADDR_GOAL_VELOCITY = 104
 ADDR_PRESENT_POSITION = 132
 VELOCITY_CONTROL_MODE = 1
 
-# グローバル状態
 current_trajectory = None
 trajectory_start_time = 0.0
 running = True
 
 
 def default_hold_trajectory(init_pos):
-    """初期位置にとどまるデフォルト軌道"""
     return lambda t: init_pos
 
 
+def safe_input(prompt_text):
+    """端末のロケールに影響されない安全な入力読み込み"""
+    sys.stdout.write(prompt_text)
+    sys.stdout.flush()
+    line_bytes = sys.stdin.buffer.readline()
+    return line_bytes.decode("utf-8", errors="replace").strip()
+
+
 def input_thread_func():
-    """バックグラウンドでユーザーの言語入力を待つスレッド"""
     global current_trajectory, trajectory_start_time, running
     print(
         "\n[AI Trajectory Ready] 指示を入力してください (例: '場を明るくして', '元気に手を振って', 'q'で終了):"
     )
 
     while running:
-        user_input = input("\n>> ")
-        if user_input.strip().lower() == "q":
+        user_input = safe_input("\n>> ")
+        if user_input.lower() == "q":
             running = False
             break
 
-        if not user_input.strip():
+        if not user_input:
             continue
 
         print("🤖 LLMで軌道を生成中...")
@@ -89,15 +93,12 @@ def main():
     q_init_rad = kin.tick_to_rad(q_init)
     x_init = kin.forward_kinematics(q_init_rad)
 
-    # 初期状態は現在地キープ
     current_trajectory = default_hold_trajectory(x_init)
     trajectory_start_time = time.time()
 
-    # 入力待機スレッドの起動
     t_thread = threading.Thread(target=input_thread_func, daemon=True)
     t_thread.start()
 
-    # 制御パラメータ
     Kp = 4.0
     dt = 0.02
     MAX_VEL = 100.0  # mm/s
@@ -106,11 +107,9 @@ def main():
         while running:
             loop_start = time.time()
 
-            # --- Step 2: 3D軌道の生成 ---
             t_elapsed = loop_start - trajectory_start_time
             x_target = current_trajectory(t_elapsed)
 
-            # --- 現在位置の取得 ---
             q_curr = []
             for dxl_id in DXL_IDS:
                 pos, _, _ = packetHandler.read4ByteTxRx(
@@ -120,7 +119,6 @@ def main():
             q_curr_rad = kin.tick_to_rad(q_curr)
             x_curr = kin.forward_kinematics(q_curr_rad)
 
-            # --- Step 3: 運動学による角度・速度計算 (分解速度法) ---
             error = x_target - x_curr
             v_ref = Kp * error
 
@@ -132,7 +130,6 @@ def main():
             J_inv = np.linalg.pinv(J)
             q_dot = J_inv @ v_ref
 
-            # 角速度指令の送信
             q_dot_ticks = kin.rad_to_vel_tick(q_dot)
             for dxl_id, target_vel in zip(DXL_IDS, q_dot_ticks):
                 clamped_vel = int(np.clip(target_vel, -1023, 1023))
@@ -140,7 +137,6 @@ def main():
                     portHandler, dxl_id, ADDR_GOAL_VELOCITY, clamped_vel & 0xFFFFFFFF
                 )
 
-            # 50Hz 周期調整
             elapsed = time.time() - loop_start
             if elapsed < dt:
                 time.sleep(dt - elapsed)

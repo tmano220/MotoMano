@@ -1,27 +1,24 @@
 import os
 import re
 import sys
-import warnings
 import numpy as np
-
-# OSのロケールに関わらず標準入出力を強制UTF-8化（ASCIIエラーの回避）
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-
 from google import genai
 from google.genai import types
 
-# SDKの不要な警告ログを非表示
-warnings.filterwarnings("ignore")
+# ロケール起因のエラー対策
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 
+# 発行された AQ. から始まるキーをそのまま設定
 API_KEY = os.environ.get(
-    "GEMINI_API_KEY", "ここに取得したGemini_APIキーを貼り付け"
-)
+    "GEMINI_API_KEY",
+    "AQ.Ab8RN6I2SL3Gt5jhg9OPqeG-Jbovy8kD_QGd-EeE0DqmDKAjiQ",
+).strip()
+
+# 公式クライアントの初期化（認証を自動処理）
 client = genai.Client(api_key=API_KEY)
 
-# 英語のシステムプロンプト（エラー防止＆LLMのコード生成精度向上）
 SYSTEM_PROMPT = """
 You are a 3-DOF robot arm trajectory generator.
 Generate a Python function `get_trajectory(t)` based on the user's request.
@@ -59,16 +56,20 @@ class SafeTrajectoryWrapper:
 
 
 def generate_trajectory_function(user_prompt: str):
-    response = client.models.generate_content(
-        model="gemini-1.5-flash",
-        contents=f"User Motion Request: {user_prompt}",
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            temperature=0.7,
-        ),
-    )
+    try:
+        # 公式 SDK を用いたコンテンツ生成
+        response = client.models.generate_content(
+            model="gemini-1.5-flash",
+            contents=f"User Motion Request: {user_prompt}",
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                temperature=0.7,
+            ),
+        )
+        content = response.text
+    except Exception as err:
+        raise RuntimeError(f"Gemini API通信エラー: {err}")
 
-    content = response.text or ""
     match = re.search(r"```python\s*(.*?)\s*```", content, re.DOTALL)
     code_str = match.group(1) if match else content
 

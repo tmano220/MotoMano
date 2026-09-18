@@ -20,7 +20,7 @@ ADDR_GOAL_VELOCITY    = 104
 ADDR_PRESENT_POSITION = 132
 
 VELOCITY_CONTROL_MODE = 1
-STEP_SIZE = 2  # 1キー入力あたりの移動距離 (mm)
+STEP_SIZE = 5  # 1キー入力あたりの移動距離 (mm)
 
 class KeyInput:
     def __enter__(self):

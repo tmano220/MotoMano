@@ -2,22 +2,35 @@ import os
 import re
 import sys
 import numpy as np
+
 from google import genai
 from google.genai import types
+
 
 # ロケール起因のエラー対策
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 
-# 発行された AQ. から始まるキーをそのまま設定
-API_KEY = os.environ.get(
-    "GEMINI_API_KEY",
-    "AQ.Ab8RN6I2SL3Gt5jhg9OPqeG-Jbovy8kD_QGd-EeE0DqmDKAjiQ",
-).strip()
 
-# 公式クライアントの初期化（認証を自動処理）
+# APIキーは環境変数から取得する。
+# コード内にAPIキーを直接記載しない。
+API_KEY = os.environ.get("GEMINI_API_KEY")
+
+if not API_KEY:
+    raise RuntimeError(
+        "GEMINI_API_KEY が設定されていません。"
+        "\n例: export GEMINI_API_KEY='your-api-key'"
+    )
+
+
+# 今回の接続テストで成功したモデルを使用する。
+MODEL = "gemini-3.5-flash-lite"
+
+
+# 公式クライアントの初期化
 client = genai.Client(api_key=API_KEY)
+
 
 SYSTEM_PROMPT = """
 You are a 3-DOF robot arm trajectory generator.
@@ -49,36 +62,59 @@ class SafeTrajectoryWrapper:
 
     def __call__(self, t: float) -> np.ndarray:
         raw_pos = self.traj_func(t)
+
+        # 3要素の配列として扱えることを確認
+        raw_pos = np.asarray(raw_pos, dtype=float)
+        if raw_pos.shape != (3,):
+            raise ValueError(
+                f"get_trajectory(t) の戻り値は3要素の配列である必要があります: shape={raw_pos.shape}"
+            )
+
         x = np.clip(raw_pos[0], self.x_min, self.x_max)
         y = np.clip(raw_pos[1], self.y_min, self.y_max)
         z = np.clip(raw_pos[2], self.z_min, self.z_max)
-        return np.array([x, y, z])
+
+        return np.array([x, y, z], dtype=float)
 
 
 def generate_trajectory_function(user_prompt: str):
     try:
-        # 公式 SDK を用いたコンテンツ生成
+        # この用途ではFunction Callingを使用しないのでAFCを明示的に無効化する。
         response = client.models.generate_content(
-            model="gemini-1.5-flash",
+            model=MODEL,
             contents=f"User Motion Request: {user_prompt}",
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
                 temperature=0.7,
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                    disable=True
+                ),
             ),
         )
+
         content = response.text
+
+        if not content:
+            raise RuntimeError("Geminiから空のレスポンスが返されました。")
+
     except Exception as err:
-        raise RuntimeError(f"Gemini API通信エラー: {err}")
+        raise RuntimeError(f"Gemini API通信エラー: {err}") from err
 
     match = re.search(r"```python\s*(.*?)\s*```", content, re.DOTALL)
     code_str = match.group(1) if match else content
 
     local_env = {"np": np}
-    exec(code_str, local_env)
 
-    if "get_trajectory" in local_env:
+    try:
+        exec(code_str, local_env)
+    except Exception as err:
+        raise RuntimeError(
+            f"LLMが生成したPythonコードの実行に失敗しました: {err}"
+        ) from err
+
+    if "get_trajectory" in local_env and callable(local_env["get_trajectory"]):
         return SafeTrajectoryWrapper(local_env["get_trajectory"])
-    else:
-        raise ValueError(
-            "生成されたコードに get_trajectory 関数が含まれていません。"
-        )
+
+    raise ValueError(
+        "生成されたコードに get_trajectory 関数が含まれていません。"
+    )

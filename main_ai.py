@@ -43,7 +43,7 @@ def safe_input(prompt_text):
 def input_thread_func():
     global current_trajectory, trajectory_start_time, running
     print(
-        "\n[AI Trajectory Ready] 指示を入力してください (例: '場を明るくして', '元気に手を振って', 'q'で終了):"
+        "\n指示を入力してください ('q'で終了):"
     )
 
     while running:
@@ -55,11 +55,11 @@ def input_thread_func():
         if not user_input:
             continue
 
-        print("🤖 LLMで軌道を生成中...")
+        #print("🤖 LLMで軌道を生成中...")
         try:
             current_trajectory = generate_trajectory_function(user_input)
             trajectory_start_time = time.time()
-            print("✨ 軌道生成完了！動作を実行します。")
+            #print("✨ 軌道生成完了！動作を実行します。")
         except Exception as e:
             print(f"❌ 軌道生成エラー: {e}")
 

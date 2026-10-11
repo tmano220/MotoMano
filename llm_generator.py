@@ -14,7 +14,6 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 # APIキーは環境変数から取得する。
-# コード内にAPIキーを直接記載しない。
 API_KEY = os.environ.get("GEMINI_API_KEY")
 
 if not API_KEY:
@@ -24,7 +23,6 @@ if not API_KEY:
     )
 
 
-# 今回の接続テストで成功したモデルを使用する。
 MODEL = "gemini-3.5-flash-lite"
 
 
@@ -33,14 +31,20 @@ client = genai.Client(api_key=API_KEY)
 
 
 SYSTEM_PROMPT = """
-You are a 3-DOF robot arm trajectory generator.
+You are a 4-DOF robot arm (S, L, U, B pitch joint) trajectory generator.
 Generate a Python function `get_trajectory(t)` based on the user's request.
 
 Rules:
 1. Function signature: `def get_trajectory(t: float) -> np.ndarray:`
-2. Return a 3-element numpy array [x, y, z] in mm.
+2. Return a 4-element numpy array [x, y, z, pitch] where:
+   - x, y, z are position in mm.
+   - pitch is the hand orientation (pitch angle) in radians (between -1.57 and 1.57 rad).
 3. `t` is elapsed time in seconds (0.0 to 10.0 seconds).
-4. Motion workspace bounds (mm): X[-100.0, 100.0], Y[80.0, 180.0], Z[0.0, 120.0].
+4. Motion workspace bounds:
+   - X: [-100.0, 100.0] mm
+   - Y: [80.0, 180.0] mm
+   - Z: [0.0, 120.0] mm
+   - Pitch: [-1.57, 1.57] rad
 5. Generate smooth, continuous curves using math functions like sin, cos.
 6. Output ONLY executable Python code inside a markdown code block (```python ... ```). Do not include any text explanations.
 """
@@ -51,35 +55,37 @@ class SafeTrajectoryWrapper:
     def __init__(
         self,
         traj_func,
-        x_bounds=(-120, 120),
-        y_bounds=(60, 200),
-        z_bounds=(0, 150),
+        x_bounds=(-120.0, 120.0),
+        y_bounds=(60.0, 200.0),
+        z_bounds=(0.0, 150.0),
+        pitch_bounds=(-np.pi / 2, np.pi / 2),
     ):
         self.traj_func = traj_func
         self.x_min, self.x_max = x_bounds
         self.y_min, self.y_max = y_bounds
         self.z_min, self.z_max = z_bounds
+        self.pitch_min, self.pitch_max = pitch_bounds
 
     def __call__(self, t: float) -> np.ndarray:
-        raw_pos = self.traj_func(t)
+        raw_target = self.traj_func(t)
 
-        # 3要素の配列として扱えることを確認
-        raw_pos = np.asarray(raw_pos, dtype=float)
-        if raw_pos.shape != (3,):
+        # 4要素の配列 [x, y, z, pitch] であることを確認
+        raw_target = np.asarray(raw_target, dtype=float)
+        if raw_target.shape != (4,):
             raise ValueError(
-                f"get_trajectory(t) の戻り値は3要素の配列である必要があります: shape={raw_pos.shape}"
+                f"get_trajectory(t) の戻り値は4要素の配列 [x, y, z, pitch] である必要があります: shape={raw_target.shape}"
             )
 
-        x = np.clip(raw_pos[0], self.x_min, self.x_max)
-        y = np.clip(raw_pos[1], self.y_min, self.y_max)
-        z = np.clip(raw_pos[2], self.z_min, self.z_max)
+        x = np.clip(raw_target[0], self.x_min, self.x_max)
+        y = np.clip(raw_target[1], self.y_min, self.y_max)
+        z = np.clip(raw_target[2], self.z_min, self.z_max)
+        pitch = np.clip(raw_target[3], self.pitch_min, self.pitch_max)
 
-        return np.array([x, y, z], dtype=float)
+        return np.array([x, y, z, pitch], dtype=float)
 
 
 def generate_trajectory_function(user_prompt: str):
     try:
-        # この用途ではFunction Callingを使用しないのでAFCを明示的に無効化する。
         response = client.models.generate_content(
             model=MODEL,
             contents=f"User Motion Request: {user_prompt}",
